@@ -5,6 +5,7 @@ Debug/
 Release/
 build/
 out/
+release/
 *.ipch
 *.aps
 *.ncb
