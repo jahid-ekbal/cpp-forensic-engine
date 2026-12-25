@@ -1,8 +1,11 @@
+#include "app/assets/resource.h"
 #include "app/cli/cli_runner.hpp"
 #include "app/ui/regix_app.hpp"
+#include "app/ui/texture_loader.hpp"
 
 #include <windows.h>
 #include <d3d11.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -115,11 +118,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     }
     if (argv) LocalFree(argv);
 
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_CLASSDC;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
+    wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_REGIX_ICON));
+    wc.hIconSm = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_REGIX_ICON));
     wc.lpszClassName = L"REGIX_CORE_BENTO";
     RegisterClassExW(&wc);
 
@@ -148,13 +155,21 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ImFontConfig fc{};
     fc.OversampleH = 2;
     fc.OversampleV = 2;
+    fc.PixelSnapH = true;
     ImFont* bodyFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.0f, &fc);
     ImFont* boldFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 16.0f, &fc);
-    ImFont* titleFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 23.0f, &fc);
+    ImFont* titleFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 22.0f, &fc);
     if (!bodyFont) bodyFont = io.Fonts->AddFontDefault();
+
+    regix::ui::DxTexture iconTex;
+    regix::ui::DxTexture telemetryTex;
+    regix::ui::LoadTextureFromResource(g_pd3dDevice, hInstance, IDR_REGIX_ICON_PNG, iconTex);
+    regix::ui::LoadTextureFromResource(g_pd3dDevice, hInstance, IDR_TELEMETRY_PNG, telemetryTex);
 
     regix::ui::RegixApp app;
     app.setFonts(bodyFont, boldFont ? boldFont : bodyFont, titleFont ? titleFont : bodyFont);
+    app.setAssets(reinterpret_cast<ImTextureID>(iconTex.srv),
+                  reinterpret_cast<ImTextureID>(telemetryTex.srv));
 
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
@@ -184,11 +199,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         g_pSwapChain->Present(1, 0);
     }
 
+    iconTex.release();
+    telemetryTex.release();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
     CleanupDeviceD3D();
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    CoUninitialize();
     return 0;
 }

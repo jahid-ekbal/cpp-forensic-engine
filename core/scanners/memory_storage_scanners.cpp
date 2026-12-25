@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <vector>
 
@@ -160,11 +161,74 @@ ModuleResult RunMemoryVadAudit(ScanContext& ctx) {
             }
         }
 
-        // 2. Real VirtualQueryEx walk for unbacked executable regions (RX/RWX) & manual-mapped PE headers
+        // 1b. Module Stomping / .text section tampering check against clean disk copy (up to 15 system/target DLLs)
+        int stompedChecked = 0;
+        for (const auto& mod : modRanges) {
+            if (ctx.callbacks.isCancelled() || stompedChecked >= 15) break;
+            if (mod.path.empty()) continue;
+            const std::wstring wpath = str::Utf8ToWide(mod.path);
+            if (!sig::IsInWindowsSystemPath(wpath)) continue;
+            stompedChecked++;
+
+            std::ifstream diskFile(wpath, std::ios::binary);
+            if (!diskFile) continue;
+            std::array<std::uint8_t, 4096> diskHdr{};
+            diskFile.read(reinterpret_cast<char*>(diskHdr.data()), static_cast<std::streamsize>(diskHdr.size()));
+            if (diskFile.gcount() < 512) continue;
+
+            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(diskHdr.data());
+            if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 ||
+                static_cast<std::size_t>(dos->e_lfanew) + sizeof(IMAGE_NT_HEADERS64) > static_cast<std::size_t>(diskFile.gcount())) {
+                continue;
+            }
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(diskHdr.data() + dos->e_lfanew);
+            if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) continue;
+
+            const auto* sec = IMAGE_FIRST_SECTION(nt);
+            for (WORD s = 0; s < nt->FileHeader.NumberOfSections && s < 16; ++s) {
+                char sname[9]{};
+                std::memcpy(sname, sec[s].Name, 8);
+                if (std::strcmp(sname, ".text") != 0 || sec[s].SizeOfRawData < 4096) continue;
+
+                // Compare a 4 KB slice from .text entry (skipping first 16 bytes for benign hooks)
+                std::array<std::uint8_t, 2048> diskCode{};
+                std::array<std::uint8_t, 2048> memCode{};
+                diskFile.seekg(static_cast<std::streamoff>(sec[s].PointerToRawData) + 64, std::ios::beg);
+                diskFile.read(reinterpret_cast<char*>(diskCode.data()), static_cast<std::streamsize>(diskCode.size()));
+                if (diskFile.gcount() != static_cast<std::streamsize>(diskCode.size())) break;
+
+                SIZE_T br = 0;
+                const auto memPtr = reinterpret_cast<LPCVOID>(mod.start + sec[s].VirtualAddress + 64);
+                if (ReadProcessMemory(hProc.get(), memPtr, memCode.data(), memCode.size(), &br) && br == memCode.size()) {
+                    std::size_t diffBytes = 0;
+                    for (std::size_t k = 0; k < memCode.size(); ++k) {
+                        if (diskCode[k] != memCode[k]) diffBytes++;
+                    }
+                    if (diffBytes > 256) {
+                        Finding f{};
+                        f.module = mr.moduleName;
+                        f.bucket = Bucket::Detects;
+                        f.severity = Severity::Critical;
+                        f.confidence = 92;
+                        f.title = "Possible Module Stomping (.text Mismatch): " + target.name;
+                        f.description = "Loaded system DLL .text section differs heavily (" + std::to_string(diffBytes) +
+                                        "/2048 bytes) from its clean on-disk copy.";
+                        f.path = mod.path;
+                        f.evidence["pid"] = std::to_string(target.pid);
+                        f.evidence["diff_bytes"] = std::to_string(diffBytes);
+                        ctx.emitFinding(std::move(f));
+                    }
+                }
+                break;
+            }
+        }
+
+        // 2. Real VirtualQueryEx walk for unbacked executable regions (RX/RWX), PEB-unlinked DLLs & manual-mapped PE headers
         std::uintptr_t address = 0;
         MEMORY_BASIC_INFORMATION mbi{};
         int unbackedRwxCount = 0;
         int unbackedPeCount = 0;
+        int pebUnlinkedCount = 0;
 
         while (VirtualQueryEx(hProc.get(), reinterpret_cast<LPCVOID>(address), &mbi, sizeof(mbi)) == sizeof(mbi)) {
             if (ctx.callbacks.isCancelled()) {
@@ -188,6 +252,21 @@ ModuleResult RunMemoryVadAudit(ScanContext& ctx) {
             wchar_t mappedBuf[1024]{};
             const DWORD mappedLen = GetMappedFileNameW(hProc.get(), mbi.AllocationBase, mappedBuf, static_cast<DWORD>(std::size(mappedBuf)));
             const bool hasBackingFile = (mappedLen > 0);
+            // Detect PEB-unlinked MEM_IMAGE executable DLL (hidden from EnumProcessModulesEx!)
+            if (hasBackingFile && mbi.Type == MEM_IMAGE && !AddressInRanges(modRanges, base) && pebUnlinkedCount < 5) {
+                pebUnlinkedCount++;
+                Finding f{};
+                f.module = mr.moduleName;
+                f.bucket = Bucket::Detects;
+                f.severity = Severity::Critical;
+                f.confidence = 90;
+                f.title = "PEB-Unlinked Hidden Module Detected: " + target.name;
+                f.description = "Executable MEM_IMAGE region exists in process memory but is hidden from the PEB module list.";
+                f.path = str::WideToUtf8(str::NormalizeWindowsPath(mappedBuf));
+                f.evidence["pid"] = std::to_string(target.pid);
+                ctx.emitFinding(std::move(f));
+            }
+
             const bool isPrivateUnbacked = (mbi.Type == MEM_PRIVATE && !hasBackingFile && !AddressInRanges(modRanges, base));
 
             if (!isPrivateUnbacked) continue;
@@ -427,6 +506,32 @@ ModuleResult RunStoragePeScanAudit(ScanContext& ctx) {
             const auto sigInfo = sig::VerifyFileSignature(entryPath.wstring());
             if (!suspiciousExtension && !suspiciousKeyword && sigInfo.state == sig::SignatureState::Valid && sigInfo.isMicrosoft) {
                 continue;
+            }
+
+            // NTFS Alternate Data Stream (ADS) hidden executable check inside high-risk directories
+            if (suspiciousExtension || suspiciousKeyword) {
+                WIN32_FIND_STREAM_DATA fsd{};
+                HANDLE hStream = FindFirstStreamW(entryPath.c_str(), FindStreamInfoStandard, &fsd, 0);
+                if (hStream != INVALID_HANDLE_VALUE) {
+                    do {
+                        const std::wstring sname(fsd.cStreamName);
+                        if (sname != L"::$DATA" && sname.find(L":Zone.Identifier") == std::wstring::npos &&
+                            (str::ContainsCaseInsensitive(sname, L".exe") || str::ContainsCaseInsensitive(sname, L".dll") ||
+                             str::ContainsCaseInsensitive(sname, L".sys") || fsd.StreamSize.QuadPart > 16384)) {
+                            Finding af{};
+                            af.module = mr.moduleName;
+                            af.bucket = Bucket::AntiForensics;
+                            af.severity = Severity::High;
+                            af.confidence = 82;
+                            af.title = "Hidden NTFS Alternate Data Stream: " + fileNameUtf8;
+                            af.description = "Unexpected hidden stream '" + str::WideToUtf8(sname) + "' (" +
+                                             str::FormatBytes(static_cast<std::uint64_t>(fsd.StreamSize.QuadPart)) + ").";
+                            af.path = pathUtf8;
+                            ctx.emitFinding(std::move(af));
+                        }
+                    } while (FindNextStreamW(hStream, &fsd));
+                    FindClose(hStream);
+                }
             }
 
             if (flaggedFiles >= kMaxFlaggedFindings) continue;

@@ -5,6 +5,7 @@
 #include "core/crypto/hash.hpp"
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <psapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
@@ -372,7 +373,7 @@ ModuleResult RunDmaHvciAudit(ScanContext& ctx) {
         mr.itemsSkipped++;
     }
 
-    // Vulnerable / Test-signing boot state check via SystemStartOptions
+    // Vulnerable / Test-signing / Kernel Debugger boot state check via SystemStartOptions
     const std::wstring startOptions = RegReadString(
         HKEY_LOCAL_MACHINE,
         L"SYSTEM\\CurrentControlSet\\Control",
@@ -401,6 +402,35 @@ ModuleResult RunDmaHvciAudit(ScanContext& ctx) {
         f.description = "Boot configuration indicates disabled kernel driver signature enforcement.";
         f.evidence["start_options"] = str::WideToUtf8(startOptions);
         ctx.emitFinding(std::move(f));
+    }
+    if (str::ContainsCaseInsensitive(startOptions, L"DEBUG") &&
+        !str::ContainsCaseInsensitive(startOptions, L"NODEBUG")) {
+        Finding f{};
+        f.module = mr.moduleName;
+        f.bucket = Bucket::Detects;
+        f.severity = Severity::High;
+        f.confidence = 88;
+        f.title = "Windows Kernel Debug Mode Active";
+        f.description = "SystemStartOptions indicates kernel debugging is enabled (can bypass PatchGuard/anti-cheat checks).";
+        f.evidence["start_options"] = str::WideToUtf8(startOptions);
+        ctx.emitFinding(std::move(f));
+    }
+
+    // Microsoft Vulnerable Driver Blocklist tampering check (BYOVD defense)
+    DWORD blocklistEnabled = 1;
+    if (RegReadDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\CI\\Config",
+                     L"VulnerableDriverBlocklistEnable", blocklistEnabled)) {
+        mr.itemsChecked++;
+        if (blocklistEnabled == 0) {
+            Finding f{};
+            f.module = mr.moduleName;
+            f.bucket = Bucket::Warnings;
+            f.severity = Severity::Medium;
+            f.confidence = 85;
+            f.title = "Microsoft Vulnerable Driver Blocklist Disabled";
+            f.description = "VulnerableDriverBlocklistEnable is set to 0, making BYOVD kernel driver exploitation much easier.";
+            ctx.emitFinding(std::move(f));
+        }
     }
 
     // Secure Boot state
@@ -477,19 +507,33 @@ ModuleResult RunApiHookAudit(ScanContext& ctx) {
         return 0;
     };
 
-    static constexpr std::array<const char*, 12> kCriticalSyscalls = {
+    static constexpr std::array<const char*, 26> kCriticalSyscalls = {
         "NtOpenProcess",
+        "NtOpenThread",
         "NtReadVirtualMemory",
         "NtWriteVirtualMemory",
         "NtProtectVirtualMemory",
         "NtAllocateVirtualMemory",
+        "NtFreeVirtualMemory",
+        "NtMapViewOfSection",
+        "NtUnmapViewOfSection",
         "NtCreateThreadEx",
+        "NtQueueApcThread",
         "NtQuerySystemInformation",
         "NtQueryVirtualMemory",
+        "NtQueryInformationProcess",
         "NtQueryInformationThread",
         "NtSetContextThread",
         "NtGetContextThread",
-        "NtLoadDriver"
+        "NtDuplicateObject",
+        "NtLoadDriver",
+        "NtUnloadDriver",
+        "NtCreateFile",
+        "NtOpenKeyEx",
+        "NtQueryValueKey",
+        "NtDeviceIoControlFile",
+        "NtSuspendThread",
+        "NtResumeThread"
     };
 
     for (const char* funcName : kCriticalSyscalls) {
@@ -555,8 +599,38 @@ ModuleResult RunApiHookAudit(ScanContext& ctx) {
         }
     }
 
+    // Hardware Breakpoint / Debug Register (DR0-DR3) & PEB debugger check
+    {
+        CONTEXT tctx{};
+        tctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+        if (GetThreadContext(GetCurrentThread(), &tctx)) {
+            mr.itemsChecked++;
+            if (tctx.Dr0 != 0 || tctx.Dr1 != 0 || tctx.Dr2 != 0 || tctx.Dr3 != 0) {
+                Finding f{};
+                f.module = mr.moduleName;
+                f.bucket = Bucket::Detects;
+                f.severity = Severity::High;
+                f.confidence = 90;
+                f.title = "Active Hardware Breakpoint Registers (DR0-DR3)";
+                f.description = "Non-zero hardware debug registers detected (commonly used for stealth VEH/HWBP hooking).";
+                ctx.emitFinding(std::move(f));
+            }
+        }
+        mr.itemsChecked++;
+        if (IsDebuggerPresent()) {
+            Finding f{};
+            f.module = mr.moduleName;
+            f.bucket = Bucket::Suspicious;
+            f.severity = Severity::Medium;
+            f.confidence = 85;
+            f.title = "Debugger Attached to Forensic Scanner";
+            f.description = "PEB BeingDebugged flag is set — scanner process may be monitored or tampered with.";
+            ctx.emitFinding(std::move(f));
+        }
+    }
+
     mr.status = ModuleStatus::Ok;
-    mr.statusDetail = "Verified 12 critical ntdll syscall stubs against disk copy";
+    mr.statusDetail = "Verified 26 ntdll syscall stubs vs disk + DR0-DR3 + debugger check";
     mr.durationMs = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
     return mr;
@@ -698,13 +772,17 @@ BOOL CALLBACK EnumOverlayWindowsProc(HWND hwnd, LPARAM lParam) {
     const BOOL gotAffinity = GetWindowDisplayAffinity(hwnd, &affinity);
     const bool captureExcluded = gotAffinity && (affinity == WDA_EXCLUDEFROMCAPTURE || affinity == WDA_MONITOR);
 
+    DWORD dwmCloaked = 0;
+    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &dwmCloaked, sizeof(dwmCloaked));
+    const bool isNoActivate = (exStyle & WS_EX_NOACTIVATE) != 0;
+
     RECT rc{};
     GetWindowRect(hwnd, &rc);
     const int width = rc.right - rc.left;
     const int height = rc.bottom - rc.top;
     const bool largeOverlay = (width >= 400 && height >= 300);
 
-    if (!captureExcluded && !(isTopMost && isLayered && isTransparent && largeOverlay)) {
+    if (!captureExcluded && !(isTopMost && isLayered && (isTransparent || isNoActivate) && largeOverlay)) {
         return TRUE;
     }
 
@@ -776,6 +854,8 @@ BOOL CALLBACK EnumOverlayWindowsProc(HWND hwnd, LPARAM lParam) {
     f.evidence["topmost"] = isTopMost ? "true" : "false";
     f.evidence["layered"] = isLayered ? "true" : "false";
     f.evidence["click_through"] = isTransparent ? "true" : "false";
+    f.evidence["no_activate"] = isNoActivate ? "true" : "false";
+    f.evidence["dwm_cloaked"] = (dwmCloaked != 0) ? "true" : "false";
     f.evidence["signature"] = sig::ToString(sigInfo.state);
     if (!sigInfo.signer.empty()) f.evidence["signer"] = sigInfo.signer;
     f.recommendation = "Manually verify whether this overlay belongs to a legitimate tool or an ESP/stream-proof cheat.";

@@ -71,7 +71,7 @@ int main() {
     const char* abc = "abc";
     Expect(regix::crypto::ComputeBufferSha256(reinterpret_cast<const std::uint8_t*>(abc), 3) ==
                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-           "SHA-256 'abc'");
+        // //    "SHA-256 'abc'");
 
     // 2. PE header, bounds & packer & extension mismatch
     {

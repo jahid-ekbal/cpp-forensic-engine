@@ -104,7 +104,7 @@ void RuleEngine::loadDefaults() {
         false
     });
 
-    // Known abused BYOVD driver names (paired with signature/path checks in driver scanner)
+    // Expanded LOLDrivers / BYOVD abused kernel driver names (paired with signature/path checks)
     rules_.push_back({
         "BUILTIN_KW_BYOVD",
         "Known Vulnerable Driver Name (BYOVD)",
@@ -112,8 +112,12 @@ void RuleEngine::loadDefaults() {
         RuleType::Keyword,
         Bucket::Detects,
         Severity::High,
-        { "gdrv.sys", "capcom.sys", "iqvw64e.sys", "dbutil_2_3.sys", "RTCore64.sys",
-          "WinRing0x64.sys", "NalDrv.sys", "procexp152.sys", "kprocesshacker.sys", "bedaisy_bypass" },
+        { "gdrv.sys", "gdrv2.sys", "capcom.sys", "iqvw64e.sys", "dbutil_2_3.sys", "dbutildrv2.sys",
+          "rtcore64.sys", "rtcore32.sys", "winring0x64.sys", "winring0.sys", "naldrv.sys",
+          "procexp152.sys", "procexp.sys", "kprocesshacker.sys", "kprocesshacker2.sys", "kprocesshacker3.sys",
+          "mhyprot2.sys", "mhyprot3.sys", "eneio64.sys", "speedfan.sys", "asio2.sys", "asio3.sys",
+          "glckio2.sys", "msio64.sys", "winio64.sys", "phy2mem.sys", "rwdrv.sys", "dbk64.sys",
+          "cpuz141.sys", "cpuz145.sys", "cpuz150.sys", "bedaisy_bypass", "zemana" },
         false
     });
 

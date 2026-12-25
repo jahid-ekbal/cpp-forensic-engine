@@ -48,6 +48,7 @@ target_link_libraries(regix_core PUBLIC
     wintrust
     winhttp
     psapi
+    dwmapi
     wevtapi
     advapi32
     shell32
@@ -74,13 +75,15 @@ if(MSVC)
     target_compile_options(imgui_static PRIVATE /W0)
 endif()
 
-# GUI + Optional --cli Executable (UAC requireAdministrator manifest embedded)
+# GUI + Optional --cli Executable (UAC requireAdministrator manifest + custom icon & telemetry assets embedded)
 add_executable(RegixScanner WIN32
     app/main.cpp
     app/cli/cli_runner.cpp
     app/ui/theme.cpp
     app/ui/widgets.cpp
+    app/ui/texture_loader.cpp
     app/ui/regix_app.cpp
+    app/assets/app.rc
 )
 target_include_directories(RegixScanner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(RegixScanner PRIVATE
@@ -89,6 +92,8 @@ target_link_libraries(RegixScanner PRIVATE
     d3d11
     dxgi
     d3dcompiler
+    windowscodecs
+    ole32
     comdlg32
     shell32
     user32
