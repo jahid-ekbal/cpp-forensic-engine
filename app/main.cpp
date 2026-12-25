@@ -1,5 +1,5 @@
 #include "app/cli/cli_runner.hpp"
-#include "app/ui/dashboard.hpp"
+#include "app/ui/regix_app.hpp"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -7,8 +7,6 @@
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
-
-#include <string>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -77,8 +75,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-            mmi->ptMinTrackSize.x = 960;
-            mmi->ptMinTrackSize.y = 600;
+            mmi->ptMinTrackSize.x = 1020;
+            mmi->ptMinTrackSize.y = 650;
             return 0;
         }
         case WM_SIZE:
@@ -122,14 +120,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     wc.style = CS_CLASSDC;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
-    wc.lpszClassName = L"REGIX_CORE_DASHBOARD";
+    wc.lpszClassName = L"REGIX_CORE_BENTO";
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowW(
         wc.lpszClassName,
         L"REGIX Core Forensic & Anti-Cheat Engine v7.0",
         WS_OVERLAPPEDWINDOW,
-        100, 100, 1280, 780,
+        60, 40, 1340, 780,
         nullptr, nullptr, wc.hInstance, nullptr);
 
     if (!hwnd || !CreateDeviceD3D(hwnd)) {
@@ -145,22 +143,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr; // Portable — do not drop imgui.ini on inspected PCs
+    io.IniFilename = nullptr;
 
-    ImFontConfig fontCfg{};
-    fontCfg.OversampleH = 2;
-    fontCfg.OversampleV = 2;
-    if (!io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.0f, &fontCfg)) {
-        io.Fonts->AddFontDefault();
-    }
+    ImFontConfig fc{};
+    fc.OversampleH = 2;
+    fc.OversampleV = 2;
+    ImFont* bodyFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.0f, &fc);
+    ImFont* boldFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 16.0f, &fc);
+    ImFont* titleFont = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 23.0f, &fc);
+    if (!bodyFont) bodyFont = io.Fonts->AddFontDefault();
 
-    regix::ui::DashboardApp app;
-    app.applyTheme();
+    regix::ui::RegixApp app;
+    app.setFonts(bodyFont, boldFont ? boldFont : bodyFont, titleFont ? titleFont : bodyFont);
 
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
 
-    const float clearColor[4] = { 0.043f, 0.059f, 0.090f, 1.0f };
     bool done = false;
     while (!done) {
         MSG msg{};
@@ -178,6 +176,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         app.render();
 
         ImGui::Render();
+        const ImVec4 bg = app.currentClearColor();
+        const float clearColor[4] = { bg.x, bg.y, bg.z, 1.0f };
         g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clearColor);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
