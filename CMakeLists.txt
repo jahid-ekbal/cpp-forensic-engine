@@ -78,7 +78,9 @@ endif()
 add_executable(RegixScanner WIN32
     app/main.cpp
     app/cli/cli_runner.cpp
-    app/ui/dashboard.cpp
+    app/ui/theme.cpp
+    app/ui/widgets.cpp
+    app/ui/regix_app.cpp
 )
 target_include_directories(RegixScanner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(RegixScanner PRIVATE
