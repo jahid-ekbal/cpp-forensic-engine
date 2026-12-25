@@ -28,8 +28,8 @@ namespace fs = std::filesystem;
 int totalAnomalies = 0;
 std::vector<std::string> threatReportManifest;
 
-// Insert your VirusTotal API key here to enable automated cloud hash checking
-const std::string VT_API_KEY = "671e6907cdf3a9b18b4d251969a72e7eec9bbf69c9cf76e2b89af068dbd1b6a6";
+// VirusTotal API key must be supplied at runtime (never hardcode secrets in source)
+std::string VT_API_KEY = "";
 
 // Keywords used to screen for suspicious strings or malicious signatures
 std::vector<std::string> blacklistKeywords = { "cheat", "hack", "bypass", "injector", "aimbot", "regedit", "macro", "recoil", "spoofer" };
@@ -84,7 +84,7 @@ std::string ComputeFileSHA256(const std::string& filePath) {
 
 // Native WinINet Cloud Threat Intelligence API Engine (VirusTotal Integration)
 bool CloudScanHashLookup(const std::string& fileHash) {
-    if (VT_API_KEY == "671e6907cdf3a9b18b4d251969a72e7eec9bbf69c9cf76e2b89af068dbd1b6a6" || fileHash.empty()) return false;
+    if (VT_API_KEY.empty() || fileHash.empty()) return false;
 
     HINTERNET hInternet = InternetOpenA("REGIX_Core", INTERNET_OPEN_TYPE_DIRECT, NULL, NULL, 0);
     if (!hInternet) return false;
