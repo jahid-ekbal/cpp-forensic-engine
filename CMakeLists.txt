@@ -108,6 +108,30 @@ if(MSVC)
     )
 endif()
 
+# Standalone Zero-Dependency Setup Installer (embeds Release RegixScanner.exe + regix.ico)
+add_executable(RegixSetup WIN32
+    installer/regix_installer.cpp
+    installer/installer.rc
+)
+add_dependencies(RegixSetup RegixScanner)
+target_include_directories(RegixSetup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(RegixSetup PRIVATE
+    comctl32
+    ole32
+    shell32
+    advapi32
+    user32
+    gdi32
+)
+if(MSVC)
+    target_compile_options(RegixSetup PRIVATE /W4 /permissive- /utf-8)
+    target_link_options(RegixSetup PRIVATE
+        "/MANIFEST:EMBED"
+        "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/app/app.manifest"
+        "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
+    )
+endif()
+
 # Core Unit Tests
 enable_testing()
 add_executable(regix_tests

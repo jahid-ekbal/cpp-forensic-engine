@@ -1,0 +1,4 @@
+#include "installer_res.h"
+
+IDI_INSTALLER_ICON  ICON    "..\\app\\assets\\regix.ico"
+IDR_PAYLOAD_EXE     RCDATA  "..\\build\\Release\\RegixScanner.exe"
