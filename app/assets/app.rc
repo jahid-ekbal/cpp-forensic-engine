@@ -1,0 +1,5 @@
+#include "resource.h"
+
+IDI_REGIX_ICON      ICON    "regix.ico"
+IDR_REGIX_ICON_PNG  RCDATA  "regix_icon.png"
+IDR_TELEMETRY_PNG   RCDATA  "telemetry.png"

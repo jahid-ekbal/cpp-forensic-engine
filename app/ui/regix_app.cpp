@@ -98,9 +98,18 @@ void RegixApp::setFonts(ImFont* body, ImFont* bold, ImFont* title) {
     fontTitle_ = title;
 }
 
+void RegixApp::setAssets(ImTextureID iconTex, ImTextureID telemetryTex) {
+    iconTex_ = iconTex;
+    telemetryTex_ = telemetryTex;
+}
+
 void RegixApp::selectTab(int index) {
     if (index >= 0 && index <= static_cast<int>(Tab::Logs)) {
-        activeTab_ = static_cast<Tab>(index);
+        const auto next = static_cast<Tab>(index);
+        if (next != activeTab_) {
+            activeTab_ = next;
+            tabFade_ = 0.0f;
+        }
     }
 }
 
@@ -282,49 +291,59 @@ void RegixApp::renderSidebar(float width) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6, 4));
     ImGui::BeginChild("LeftRail", ImVec2(width, 0), ImGuiChildFlags_None);
 
-    // Brand mark + heading (matches reference "medora. / Patients Records")
+    // Clean, minimal brand lockup with custom embedded REGIX icon
+    ImDrawList* sideDl = ImGui::GetWindowDrawList();
+    const ImVec2 logoPos = ImGui::GetCursorScreenPos();
+    if (iconTex_ != 0) {
+        sideDl->AddImageRounded(iconTex_, logoPos, ImVec2(logoPos.x + 30.0f, logoPos.y + 30.0f),
+                                ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
+    } else {
+        widgets::DrawRegixLogoMark(sideDl, logoPos, 30.0f, p);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(logoPos.x + 38.0f, logoPos.y + 5.0f));
     if (fontBold_) ImGui::PushFont(fontBold_);
-    ImGui::TextColored(p.text, "regix.");
+    ImGui::TextColored(p.text, "REGIX");
     if (fontBold_) ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0, 12));
 
-    ImGui::Spacing();
-    if (fontTitle_) ImGui::PushFont(fontTitle_);
-    ImGui::TextColored(p.text, "Forensic");
-    ImGui::SameLine(0, 6);
-    ImGui::TextColored(p.textMuted, "Core");
-    if (fontTitle_) ImGui::PopFont();
-    ImGui::Dummy(ImVec2(0, 6));
-
-    // Counts for micro badges
-    int detectN = 0, findingsN = 0, modN = 0;
+    // Counts for minimal micro badges
+    int detectN = 0, findingsN = 0;
     {
         std::lock_guard<std::mutex> lock(dataMutex_);
         detectN = report_.summary.detectsCount + report_.summary.antiForensicsCount;
         findingsN = static_cast<int>(liveFindings_.size());
-        modN = static_cast<int>(report_.modules.size());
     }
-    char findBadge[16]{}, detBadge[16]{}, modBadge[16]{};
+    char findBadge[16]{};
     std::snprintf(findBadge, sizeof(findBadge), "%d", findingsN);
-    std::snprintf(detBadge, sizeof(detBadge), "%d", detectN);
-    std::snprintf(modBadge, sizeof(modBadge), "%d/14", modN > 0 ? modN : 14);
 
-    if (widgets::PillNavButton("All Checks", nullptr, activeTab_ == Tab::Overview, p, ToU32(p.cardMuted), ToU32(p.textSecondary), 38.0f))
-        activeTab_ = Tab::Overview;
-    if (widgets::PillNavButton("Findings", findingsN > 0 ? findBadge : "0", activeTab_ == Tab::Findings, p,
+    auto switchTab = [&](Tab t) {
+        if (activeTab_ != t) { activeTab_ = t; tabFade_ = 0.0f; }
+    };
+
+    if (widgets::PillNavButton("Overview", nullptr, activeTab_ == Tab::Overview, p, ToU32(p.cardMuted), ToU32(p.textSecondary),
+                               "Main forensic dashboard & live telemetry", 38.0f))
+        switchTab(Tab::Overview);
+    if (widgets::PillNavButton("Findings", findingsN > 0 ? findBadge : nullptr, activeTab_ == Tab::Findings, p,
                                detectN > 0 ? ToU32(p.coral, 0.2f) : ToU32(p.cardMuted),
-                               detectN > 0 ? ToU32(p.coral) : ToU32(p.textSecondary), 38.0f))
-        activeTab_ = Tab::Findings;
-    if (widgets::PillNavButton("Run Timeline", nullptr, activeTab_ == Tab::Timeline, p, ToU32(p.cardMuted), ToU32(p.textSecondary), 38.0f))
-        activeTab_ = Tab::Timeline;
-    if (widgets::PillNavButton("Modules", modBadge, activeTab_ == Tab::Modules, p, ToU32(p.cardMuted), ToU32(p.textSecondary), 38.0f))
-        activeTab_ = Tab::Modules;
-    if (widgets::PillNavButton("Processes", nullptr, activeTab_ == Tab::Processes, p, ToU32(p.cardMuted), ToU32(p.textSecondary), 38.0f))
-        activeTab_ = Tab::Processes;
-    if (widgets::PillNavButton("Settings & VT", std::strlen(vtKeyInput_) > 0 ? "RAM" : nullptr,
-                               activeTab_ == Tab::Settings, p, ToU32(p.emeraldSoft), ToU32(p.emeraldDeep), 38.0f))
-        activeTab_ = Tab::Settings;
-    if (widgets::PillNavButton("Live Logs", nullptr, activeTab_ == Tab::Logs, p, ToU32(p.cardMuted), ToU32(p.textSecondary), 38.0f))
-        activeTab_ = Tab::Logs;
+                               detectN > 0 ? ToU32(p.coral) : ToU32(p.textSecondary),
+                               "Search & inspect all flagged items", 38.0f))
+        switchTab(Tab::Findings);
+    if (widgets::PillNavButton("Timeline", nullptr, activeTab_ == Tab::Timeline, p, ToU32(p.cardMuted), ToU32(p.textSecondary),
+                               "Chronological execution & event history", 38.0f))
+        switchTab(Tab::Timeline);
+    if (widgets::PillNavButton("Modules", nullptr, activeTab_ == Tab::Modules, p, ToU32(p.cardMuted), ToU32(p.textSecondary),
+                               "Status and timing of all 14 engines", 38.0f))
+        switchTab(Tab::Modules);
+    if (widgets::PillNavButton("Processes", nullptr, activeTab_ == Tab::Processes, p, ToU32(p.cardMuted), ToU32(p.textSecondary),
+                               "Select target processes or emulators for VAD scan", 38.0f))
+        switchTab(Tab::Processes);
+    if (widgets::PillNavButton("Settings", std::strlen(vtKeyInput_) > 0 ? "VT" : nullptr,
+                               activeTab_ == Tab::Settings, p, ToU32(p.emeraldSoft), ToU32(p.emeraldDeep),
+                               "RAM-only VirusTotal key, rules & module toggles", 38.0f))
+        switchTab(Tab::Settings);
+    if (widgets::PillNavButton("Logs", nullptr, activeTab_ == Tab::Logs, p, ToU32(p.cardMuted), ToU32(p.textSecondary),
+                               "Live diagnostic console output", 38.0f))
+        switchTab(Tab::Logs);
 
     // Bottom Session Status Card (matches reference "Day Shift - Live / Dr. Elena Vance / Open Shift Handover")
     const float cardH = 136.0f;
@@ -347,8 +366,9 @@ void RegixApp::renderSidebar(float width) {
     ImGui::TextColored(p.text, "REGIX v7.0");
     ImGui::TextColored(p.textMuted, "Read-Only Safe Engine");
     ImGui::Dummy(ImVec2(0, 6));
-    if (widgets::ActionPillButton("Open Live Logs >", p, false, 30.0f)) {
+    if (widgets::ActionPillButton("Open Live Logs >", p, false, "Inspect real-time scanner logs", 30.0f)) {
         activeTab_ = Tab::Logs;
+        tabFade_ = 0.0f;
     }
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
@@ -547,9 +567,12 @@ void RegixApp::renderOverviewBento(
         dl->AddText(ImVec2(w0.x + 16, w0.y + 38), ToU32(p.textMuted),
                     std::strlen(vtKeyInput_) > 0 ? "VT Key: RAM Session" : "VT Key: Offline Mode");
         ImGui::SetCursorScreenPos(ImVec2(w0.x + 14, w0.y + 64));
-        if (widgets::ActionPillButton("Quick Scan", p, false, 30.0f)) startScan(ScanProfile::Quick);
+        if (widgets::ActionPillButton("Quick Scan", p, false, "Fast audit skipping full disk PE crawl", 30.0f)) startScan(ScanProfile::Quick);
         ImGui::SetCursorScreenPos(ImVec2(w0.x + 14, w0.y + 100));
-        if (widgets::ActionPillButton("VT / Settings", p, false, 30.0f)) activeTab_ = Tab::Settings;
+        if (widgets::ActionPillButton("VT / Settings", p, false, "Configure RAM-only VirusTotal key & rules", 30.0f)) {
+            activeTab_ = Tab::Settings;
+            tabFade_ = 0.0f;
+        }
         // Small lime status indicator bar
         const ImVec2 bar0(w0.x + 16, w1.y - 22);
         dl->AddRectFilled(bar0, ImVec2(w1.x - 16, bar0.y + 6), ToU32(p.cardMuted), 3.0f);
@@ -629,9 +652,13 @@ void RegixApp::renderOverviewBento(
     {
         ImGui::TextColored(p.text, "Priority Findings Queue");
         ImGui::SameLine(ImGui::GetContentRegionMax().x - 270.0f);
-        if (widgets::ActionPillButton("See All Findings", p, false, 30.0f)) activeTab_ = Tab::Findings;
+        if (widgets::ActionPillButton("See All Findings", p, false, "Open full searchable findings table", 30.0f)) {
+            activeTab_ = Tab::Findings;
+            tabFade_ = 0.0f;
+        }
         ImGui::SameLine();
-        if (widgets::ActionPillButton(scanning_.load() ? "Stop Scan" : "Full Scan ->", p, true, 30.0f)) {
+        if (widgets::ActionPillButton(scanning_.load() ? "Stop Scan" : "Full Scan ->", p, true,
+                                      "Run complete forensic, driver, memory & PE audit", 30.0f)) {
             if (scanning_.load()) stopScan();
             else startScan(ScanProfile::Full);
         }
@@ -667,9 +694,11 @@ void RegixApp::renderOverviewBento(
                 dl->AddText(ImVec2(a.x + 14, a.y + 66), ToU32(p.textMuted), f.module.c_str());
                 ImGui::PopClipRect();
                 ImGui::SetCursorScreenPos(ImVec2(b.x - 86, b.y - 38));
-                if (widgets::ActionPillButton(("Inspect##" + std::to_string(slot)).c_str(), p, false, 26.0f)) {
+                if (widgets::ActionPillButton(("Inspect##" + std::to_string(slot)).c_str(), p, false,
+                                              "Jump to finding details & actions", 26.0f)) {
                     selectedFinding_ = idx;
                     activeTab_ = Tab::Findings;
+                    tabFade_ = 0.0f;
                 }
             } else {
                 dl->AddText(ImVec2(a.x + 16, a.y + 46), ToU32(p.textMuted),
@@ -697,14 +726,22 @@ void RegixApp::renderTelemetryPanel(float width, const ScanSummary& sum, bool ha
     const ImVec2 rp = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    // Soft radar backdrop card (matches right silhouette area in reference)
+    // Soft radar backdrop card with custom frosted-glass 3D sculpture asset + animated sweep!
     dl->AddRectFilled(rp, ImVec2(rp.x + iw, rp.y + radarH), ToU32(p.cardAlt), 20.0f);
     const ImVec2 ctr(rp.x + iw * 0.5f, rp.y + radarH * 0.52f);
-    widgets::DrawRadialGlow(dl, ctr, 105.0f, ToU32(p.lime, 0.70f), 16);
-    dl->AddCircle(ctr, 52.0f, ToU32(p.border), 40, 1.2f);
-    dl->AddCircle(ctr, 82.0f, ToU32(p.borderSoft), 48, 1.0f);
-    dl->AddCircleFilled(ctr, 10.0f, ToU32(p.lime), 24);
-    dl->AddCircle(ctr, 17.0f, ToU32(p.emerald, 0.7f), 24, 2.0f);
+    if (telemetryTex_ != 0) {
+        const float imgAlpha = 1.0f - theme_.progress() * 0.62f; // crisp bright glass in light, moody subtle glass in dark
+        const ImU32 tint = IM_COL32(255, 255, 255, static_cast<int>(std::clamp(imgAlpha, 0.25f, 1.0f) * 255));
+        dl->AddImageRounded(telemetryTex_, rp, ImVec2(rp.x + iw, rp.y + radarH),
+                            ImVec2(0.0f, 0.04f), ImVec2(1.0f, 0.96f), tint, 20.0f);
+        dl->AddRectFilled(rp, ImVec2(rp.x + iw, rp.y + radarH),
+                          ToU32(p.cardAlt, theme_.progress() * 0.35f), 20.0f);
+    }
+    widgets::DrawRadialGlow(dl, ctr, 78.0f, ToU32(p.lime, 0.65f), 14);
+    widgets::DrawRadarSweep(dl, ctr, 84.0f, animTime_, ToU32(p.emerald), scanning_.load());
+    dl->AddCircle(ctr, 50.0f, ToU32(p.emerald, 0.38f), 40, 1.1f);
+    dl->AddCircleFilled(ctr, 7.0f, ToU32(p.lime), 20);
+    dl->AddCircle(ctr, 13.0f, ToU32(p.emerald, 0.78f), 24, 1.8f);
 
     // 4 floating mini status cards around radar
     auto miniBadge = [&](ImVec2 pos, const char* title, const std::string& state) {
@@ -825,13 +862,13 @@ void RegixApp::renderFindingsView() {
         if (!f.sha256.empty()) ImGui::TextColored(p.textMuted, "SHA-256: %s  |  Cloud: %s", f.sha256.c_str(), ToString(f.cloudStatus));
         ImGui::Spacing();
         if (!f.sha256.empty()) {
-            if (widgets::ActionPillButton("Copy SHA-256", p, false, 28.0f)) copyToClipboard(f.sha256);
+            if (widgets::ActionPillButton("Copy SHA-256", p, false, "Copy file SHA-256 hash to clipboard", 28.0f)) copyToClipboard(f.sha256);
             ImGui::SameLine();
-            if (widgets::ActionPillButton("Open VirusTotal", p, true, 28.0f)) openVirusTotal(f.sha256);
+            if (widgets::ActionPillButton("Open VirusTotal", p, true, "Open SHA-256 report on virustotal.com", 28.0f)) openVirusTotal(f.sha256);
             ImGui::SameLine();
         }
         if (!f.path.empty() && f.path.find(":\\") != std::string::npos) {
-            if (widgets::ActionPillButton("Open File Location", p, false, 28.0f)) revealInExplorer(f.path);
+            if (widgets::ActionPillButton("Open File Location", p, false, "Highlight file in Windows Explorer", 28.0f)) revealInExplorer(f.path);
         }
     } else {
         ImGui::TextColored(p.textMuted, "Select a finding above to view details, copy SHA-256, open VirusTotal, or reveal location.");
@@ -905,7 +942,7 @@ void RegixApp::renderModulesView() {
 
 void RegixApp::renderProcessesView() {
     const Palette& p = theme_.palette();
-    if (widgets::ActionPillButton("Refresh Processes", p, false, 30.0f)) refreshProcesses();
+    if (widgets::ActionPillButton("Refresh Processes", p, false, "Reload running Windows process list", 30.0f)) refreshProcesses();
     ImGui::SameLine();
     ImGui::Checkbox("Auto-detect Emulators", &config_.autoDetectEmulators);
     ImGui::SameLine(ImGui::GetContentRegionMax().x - 76.0f);
@@ -951,7 +988,7 @@ void RegixApp::renderSettingsView() {
     ImGui::SetNextItemWidth(std::max(180.0f, ImGui::GetContentRegionAvail().x - btnW - ImGui::GetStyle().ItemSpacing.x));
     ImGui::InputTextWithHint("##vtkey", "Paste VirusTotal API key for this session...", vtKeyInput_, sizeof(vtKeyInput_), ImGuiInputTextFlags_Password);
     ImGui::SameLine();
-    if (widgets::ActionPillButton("Clear Key", p, false, 30.0f)) {
+    if (widgets::ActionPillButton("Clear Key", p, false, "Wipe VirusTotal key from RAM immediately", 30.0f)) {
         SecureZeroMemory(vtKeyInput_, sizeof(vtKeyInput_));
         config_.vtApiKey.clear();
         toastMessage_ = "VT key cleared from RAM";
@@ -964,7 +1001,7 @@ void RegixApp::renderSettingsView() {
     ImGui::SetNextItemWidth(std::max(180.0f, ImGui::GetContentRegionAvail().x - btnW - ImGui::GetStyle().ItemSpacing.x));
     ImGui::InputTextWithHint("##rules", "Optional path to .json / .yar / .yara rules file", rulesPathInput_, sizeof(rulesPathInput_));
     ImGui::SameLine();
-    if (widgets::ActionPillButton("Browse...", p, false, 30.0f)) {
+    if (widgets::ActionPillButton("Browse...", p, false, "Select custom JSON or YARA-like rules file", 30.0f)) {
         const auto rp = PromptOpenRulesDialog();
         if (!rp.empty()) strncpy_s(rulesPathInput_, str::WideToUtf8(rp).c_str(), _TRUNCATE);
     }
@@ -1020,8 +1057,9 @@ void RegixApp::renderLogsView() {
 }
 
 void RegixApp::render() {
-    const float dt = ImGui::GetIO().DeltaTime;
+    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.05f);
     animTime_ += dt;
+    tabFade_ = std::min(1.0f, tabFade_ + dt * 5.5f);
     theme_.update(dt);
     theme_.applyImGuiStyle();
 
@@ -1063,6 +1101,7 @@ void RegixApp::render() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, p.card);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.25f + 0.75f * (1.0f - (1.0f - tabFade_) * (1.0f - tabFade_)));
     switch (activeTab_) {
         case Tab::Overview:  renderOverviewBento(sum, hasReport, findings, mods); break;
         case Tab::Findings:  renderFindingsView(); break;
@@ -1072,6 +1111,7 @@ void RegixApp::render() {
         case Tab::Settings:  renderSettingsView(); break;
         case Tab::Logs:      renderLogsView(); break;
     }
+    ImGui::PopStyleVar();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
     ImGui::EndChild();

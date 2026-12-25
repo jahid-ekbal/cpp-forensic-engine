@@ -31,21 +31,21 @@ std::string GetWindowsVersionString();
 std::string GetComputerHostName();
 std::uint64_t GetSystemUptimeSeconds();
 
-// Upgraded Core Modules (1-7)
+// Core & Advanced Anti-Cheat Modules
 ModuleResult RunAntiVmAndUptimeAudit(ScanContext& ctx);
 ModuleResult RunDmaHvciAudit(ScanContext& ctx);
-ModuleResult RunApiHookAudit(ScanContext& ctx);
-ModuleResult RunKernelDriverAudit(ScanContext& ctx);
-ModuleResult RunExecutionArtifactsAudit(ScanContext& ctx); // BAM, PCA Store/Persisted, Prefetch, Amcache, ShimCache, SRUM
-ModuleResult RunMemoryVadAudit(ScanContext& ctx);          // Real VirtualQueryEx, unbacked RX/RWX, thread start addresses, PE in memory
-ModuleResult RunStoragePeScanAudit(ScanContext& ctx);      // Multi-drive PE, packers, macros, extension mismatch, custom rules, VT
+ModuleResult RunApiHookAudit(ScanContext& ctx);          // 28+ syscalls + disk stub diff + IAT/DRx/PEB debug + instrumentation
+ModuleResult RunKernelDriverAudit(ScanContext& ctx);     // Dynamic EnumDeviceDrivers + 30+ LOLDrivers + Hidden service cross-check + DSE/blocklist
+ModuleResult RunExecutionArtifactsAudit(ScanContext& ctx); // BAM/FILETIME, PCA, Prefetch, Amcache, ShimCache, SRUM, Service-tampering (BAM/SysMain/EventLog/DPS)
+ModuleResult RunMemoryVadAudit(ScanContext& ctx);        // VirtualQueryEx + Module Stomping (.text diff) + PEB unlink + Cross-process VM handles + Thread start + Shellcode scan
+ModuleResult RunStoragePeScanAudit(ScanContext& ctx);    // Multi-drive PE, packer, macro, extension mismatch, ADS hidden streams, custom rules, VT
 
-// New D:\pc-check & Benchmark Modules
+// D:\pc-check & Advanced Forensic Modules
 ModuleResult RunUsnJournalAudit(ScanContext& ctx);         // Native FSCTL_QUERY_USN_JOURNAL + FSCTL_READ_USN_JOURNAL
-ModuleResult RunEventLogAudit(ScanContext& ctx);           // 1102, 104, 3079, 7045, 219, 7000, 7001, CodeIntegrity + missing .sys
-ModuleResult RunStreamProofOverlayAudit(ScanContext& ctx); // GetWindowDisplayAffinity + TopMost/Layered/Transparent + DXGI/NVIDIA overlay check
-ModuleResult RunSystemIntegrityAudit(ScanContext& ctx);    // Non-default ROOT certs, recent System32 DLLs, unsigned loaded DLLs, Defender, startup
-ModuleResult RunRegistryUsbAudit(ScanContext& ctx);        // MRU, RunMRU, TypedPaths, RecentDocs, MuiCache, WinRAR, DirectInput, RADAR, USB/Volume
+ModuleResult RunEventLogAudit(ScanContext& ctx);           // 1102, 104, 1100, 3079, 7045/219/7000/7001, CodeIntegrity, PowerShell 4104 bypass commands
+ModuleResult RunStreamProofOverlayAudit(ScanContext& ctx); // WDA_EXCLUDEFROMCAPTURE + DWMWA_CLOAKED + TopMost/Layered/NoActivate + game window overlap + DXGI/NV overlay hijack
+ModuleResult RunSystemIntegrityAudit(ScanContext& ctx);    // ROOT certs, catalog-verified System32 DLLs, unusual running procs, startup, Defender
+ModuleResult RunRegistryUsbAudit(ScanContext& ctx);        // MRU, RunMRU, TypedPaths, RecentDocs, MuiCache, WinRAR, DirectInput, RADAR, Recycle Bin $I*, USBSTOR
 ModuleResult RunBrowserHistoryAudit(ScanContext& ctx);     // Opt-in Chrome/Edge/Brave via bundled native SQLite on temp copy
 ModuleResult RunAdbEmulatorAudit(ScanContext& ctx);        // Opt-in ADB check for running Android emulators
 

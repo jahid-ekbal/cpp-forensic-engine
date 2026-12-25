@@ -336,7 +336,39 @@ ModuleResult RunExecutionArtifactsAudit(ScanContext& ctx) {
         }
     }
 
-    // 5. Amcache / ShimCache / SRUM presence check (requires Admin; skip cleanly if non-admin)
+    // 5. Critical Forensic Services Integrity Check (detect stopped/disabled BAM, SysMain, EventLog, DPS, PcaSvc)
+    {
+        ScopedServiceHandle scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+        if (scm) {
+            static constexpr std::array<const wchar_t*, 5> kCriticalSvcs = {
+                L"EventLog", L"SysMain", L"DPS", L"PcaSvc", L"bam"
+            };
+            for (const wchar_t* svcName : kCriticalSvcs) {
+                ScopedServiceHandle svc(OpenServiceW(scm.get(), svcName, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG));
+                if (!svc) continue;
+                mr.itemsChecked++;
+                SERVICE_STATUS_PROCESS ssp{};
+                DWORD needed = 0;
+                if (QueryServiceStatusEx(svc.get(), SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed)) {
+                    if (ssp.dwCurrentState != SERVICE_RUNNING && std::wstring(svcName) != L"bam") {
+                        Finding f{};
+                        f.module = mr.moduleName;
+                        f.bucket = Bucket::AntiForensics;
+                        f.severity = Severity::High;
+                        f.confidence = 85;
+                        f.title = "Forensic Telemetry Service Stopped: " + str::WideToUtf8(svcName);
+                        f.description = "Critical Windows tracking service is not running — commonly stopped to hide execution artifacts.";
+                        f.evidence["service"] = str::WideToUtf8(svcName);
+                        ctx.emitFinding(std::move(f));
+                    }
+                }
+            }
+        } else {
+            mr.accessDenied++;
+        }
+    }
+
+    // 6. Amcache / ShimCache / SRUM presence & sanity check
     if (IsCurrentProcessAdmin()) {
         std::error_code ec;
         if (!fs::exists(L"C:\\Windows\\AppCompat\\Programs\\Amcache.hve", ec) && !ec) {
@@ -361,6 +393,28 @@ ModuleResult RunExecutionArtifactsAudit(ScanContext& ctx) {
         }
     } else {
         mr.accessDenied++;
+    }
+
+    // ShimCache (AppCompatCache) presence check
+    {
+        ScopedRegKey scKey;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\AppCompatCache",
+                          0, KEY_READ | KEY_WOW64_64KEY, scKey.put()) == ERROR_SUCCESS) {
+            DWORD type = 0, sz = 0;
+            if (RegQueryValueExW(scKey.get(), L"AppCompatCache", nullptr, &type, nullptr, &sz) == ERROR_SUCCESS) {
+                mr.itemsChecked++;
+                if (sz < 256) {
+                    Finding f{};
+                    f.module = mr.moduleName;
+                    f.bucket = Bucket::AntiForensics;
+                    f.severity = Severity::High;
+                    f.confidence = 82;
+                    f.title = "ShimCache (AppCompatCache) Suspiciously Small / Cleared";
+                    f.description = "AppCompatCache binary blob is only " + std::to_string(sz) + " bytes.";
+                    ctx.emitFinding(std::move(f));
+                }
+            }
+        }
     }
 
     mr.status = ModuleStatus::Ok;
@@ -688,8 +742,39 @@ ModuleResult RunEventLogAudit(ScanContext& ctx) {
         ctx.emitFinding(std::move(f));
     }
 
+    // 6. PowerShell Script Block Log (Event ID 4104) anti-cheat / bypass command scan
+    {
+        static constexpr std::array<const char*, 8> kPsIndicators = {
+            "wevtutil cl", "deletejournal", "amsiutils", "disablerealtimemonitoring",
+            "virtualalloc", "getasynckeystate", "add-type -memberdefinition", "remove-item"
+        };
+        int psHits = 0;
+        queryChannel(L"Microsoft-Windows-PowerShell/Operational", L"*[System[(EventID=4104)]]", 150,
+                     [&](const std::wstring& xml) {
+                         if (psHits >= 10) return;
+                         const std::string xmlUtf8 = str::WideToUtf8(xml);
+                         for (const char* ind : kPsIndicators) {
+                             if (str::ContainsCaseInsensitive(xmlUtf8, ind) &&
+                                 std::string(ind) != "remove-item") {
+                                 psHits++;
+                                 Finding f{};
+                                 f.module = mr.moduleName;
+                                 f.bucket = Bucket::Suspicious;
+                                 f.severity = Severity::High;
+                                 f.confidence = 78;
+                                 f.title = std::string("Suspicious PowerShell Script Block: ") + ind;
+                                 f.description = "PowerShell Operational Log (4104) recorded command matching '" + std::string(ind) + "'.";
+                                 f.timestampIso = ExtractXmlTimeCreated(xml);
+                                 f.evidence["event_id"] = "4104";
+                                 ctx.emitFinding(std::move(f));
+                                 break;
+                             }
+                         }
+                     });
+    }
+
     mr.status = ModuleStatus::Ok;
-    mr.statusDetail = "Inspected Security, System, Application & CodeIntegrity logs";
+    mr.statusDetail = "Checked Security, System, CI, Driver & PowerShell 4104 logs";
     mr.durationMs = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
     return mr;

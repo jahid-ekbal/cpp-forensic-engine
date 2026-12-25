@@ -20,6 +20,7 @@ public:
     RegixApp& operator=(const RegixApp&) = delete;
 
     void setFonts(ImFont* body, ImFont* bold, ImFont* title);
+    void setAssets(ImTextureID iconTex, ImTextureID telemetryTex);
     void render();
 
     // Helpers for keyboard shortcuts / automated screenshot verification
@@ -62,6 +63,9 @@ private:
     ImFont* fontBody_ = nullptr;
     ImFont* fontBold_ = nullptr;
     ImFont* fontTitle_ = nullptr;
+    ImTextureID iconTex_ = 0;
+    ImTextureID telemetryTex_ = 0;
+    float tabFade_ = 1.0f;
 
     Tab activeTab_ = Tab::Overview;
     ScanConfig config_;
